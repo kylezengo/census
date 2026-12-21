@@ -499,6 +499,17 @@ BACKTEST_VIEWS = {
     "calibration": "Calibration",
     "map": "Map of misses",
 }
+# 2026 results: the final (Nov 2) forecast scored against the outcomes and the
+# Nov 2 prediction-market prices (elections/score_2026.py writes c_results_2026.csv)
+RESULTS_VIEWS = {
+    "seats": "Seats: forecast vs actual",
+    "markets": "Races: us vs prediction markets",
+    "misses": "Wrong calls, ours and the markets'",
+    "seat_type": "By seat type (incumbency)",
+    "calibration": "Calibration",
+}
+# Democratic-caucus Senate seats not up in 2026 (includes King and Sanders)
+SENATE_DEM_NOT_UP_2026 = 34
 
 
 # CPI-U annual averages (BLS, all items) — used to express dollar metrics in 2022 dollars

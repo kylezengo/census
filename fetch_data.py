@@ -56,6 +56,8 @@ FILES = [
     "c_backtest_house_seats.csv",
     "c_backtest_president_races.csv",
     "c_backtest_president_seats.csv",
+    # Elections tab: 2026 results, scored against the forecast and markets
+    "c_results_2026.csv",
     # Static mapping
     "zcta_to_dma.csv",
     # Shapefiles

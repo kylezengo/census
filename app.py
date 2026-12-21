@@ -34,6 +34,8 @@ from config import (
     ELECTION_VIEWS,
     MISS_COLOR,
     REP_COLOR,
+    RESULTS_VIEWS,
+    SENATE_DEM_NOT_UP_2026,
     US_LABEL,
     FEMALE_COLOR,
     HOUSING_METRICS,
@@ -186,6 +188,8 @@ forecast_seats = {c: pd.read_csv(f"c_forecast_{c}_seats_2026.csv") for c in ELEC
 # Backtest 2010-2024: per race (forecast and actual) and per-year seat distributions.
 backtest_races = {c: pd.read_csv(f"c_backtest_{c}_races.csv") for c in BACKTEST_CHAMBERS}
 backtest_seats = {c: pd.read_csv(f"c_backtest_{c}_seats.csv") for c in BACKTEST_CHAMBERS}
+# 2026 results: one row per race, the final forecast and Nov 2 market prices vs outcome
+results_2026 = pd.read_csv("c_results_2026.csv")
 _POLLED = ("senate", "president")  # backtests with a poll blend and a fundamentals-only version
 
 
@@ -1633,6 +1637,7 @@ app.layout = html.Div(
                                             options=[
                                                 {"label": "  2026 forecast", "value": "forecast"},
                                                 {"label": "  Backtest, 2010–2024", "value": "backtest"},
+                                                {"label": "  2026 results", "value": "results"},
                                             ],
                                             value="forecast",
                                             labelStyle={"display": "block", "marginTop": "4px"},
@@ -1691,6 +1696,36 @@ app.layout = html.Div(
                                                 ),
                                             ],
                                             id="election-backtest-controls",
+                                            style={"display": "none"},
+                                        ),
+                                        html.Div(
+                                            [
+                                                html.Label("Chamber", style=_bold),
+                                                dcc.RadioItems(
+                                                    id="results-chamber",
+                                                    options=[
+                                                        {"label": f"  {c.title()}", "value": c}
+                                                        for c in ELECTION_MAJORITY
+                                                    ],
+                                                    value="senate",
+                                                    inline=True,
+                                                    labelStyle={"marginRight": "12px"},
+                                                ),
+                                                html.Label("View", style=_bold_mt),
+                                                dcc.RadioItems(
+                                                    id="results-view",
+                                                    options=[
+                                                        {"label": f"  {v}", "value": k}
+                                                        for k, v in RESULTS_VIEWS.items()
+                                                    ],
+                                                    value="seats",
+                                                    labelStyle={
+                                                        "display": "block",
+                                                        "marginTop": "4px",
+                                                    },
+                                                ),
+                                            ],
+                                            id="election-results-controls",
                                             style={"display": "none"},
                                         ),
                                         html.Div(
@@ -2970,16 +3005,22 @@ _SHOW, _HIDE = {"display": "block"}, {"display": "none"}
     Output("election-note", "children"),
     Output("election-forecast-controls", "style"),
     Output("election-backtest-controls", "style"),
+    Output("election-results-controls", "style"),
     Input("election-mode", "value"),
     Input("election-view", "value"),
     Input("backtest-chamber", "value"),
     Input("backtest-view", "value"),
     Input("backtest-year", "value"),
+    Input("results-chamber", "value"),
+    Input("results-view", "value"),
 )
-def update_election_chart(mode, view, bt_chamber, bt_view, bt_year):
+def update_election_chart(mode, view, bt_chamber, bt_view, bt_year, res_chamber, res_view):
     if mode == "backtest":
         fig, summary = _backtest_fig(bt_chamber, bt_view, bt_year)
-        return fig, summary, _BACKTEST_NOTES[bt_chamber], _HIDE, _SHOW
+        return fig, summary, _BACKTEST_NOTES[bt_chamber], _HIDE, _SHOW, _HIDE
+    if mode == "results":
+        fig, summary = _results_fig(res_chamber, res_view)
+        return fig, summary, _RESULTS_NOTES[res_chamber], _HIDE, _HIDE, _SHOW
     chamber, kind = view.split("_")
     need = ELECTION_MAJORITY[chamber]
     p, med, lo, hi = _seat_summary(forecast_seats[chamber], need)
@@ -2994,7 +3035,7 @@ def update_election_chart(mode, view, bt_chamber, bt_view, bt_year):
         ),
     ]
     fig = _election_seats_fig(chamber) if kind == "seats" else _election_races_fig(chamber)
-    return fig, summary, _ELECTION_NOTES[chamber], _SHOW, _HIDE
+    return fig, summary, _ELECTION_NOTES[chamber], _SHOW, _HIDE, _HIDE
 
 
 def _election_seats_fig(chamber):
@@ -3305,14 +3346,16 @@ def _backtest_races_fig(df, chamber):
     return fig
 
 
-def _backtest_calibration_fig(df, chamber):
+def _backtest_calibration_fig(df, chamber, series=None):
     """Races grouped into 10-point bins by forecast probability; each dot is a
     bin, placed at its average forecast and the share Democrats won, with the
-    90% range a perfectly calibrated forecast would land in given its count."""
+    90% range a perfectly calibrated forecast would land in given its count.
+    series: (column, name, color) per line; defaults to the backtest's."""
     bins = np.linspace(0, 1, 11)
-    series = [("p_dem", "With polls" if chamber in _POLLED else "Forecast", DEM_COLOR)]
-    if chamber in _POLLED:
-        series.append(("p_fund", "Fundamentals only", "#999"))
+    if series is None:
+        series = [("p_dem", "With polls" if chamber in _POLLED else "Forecast", DEM_COLOR)]
+        if chamber in _POLLED:
+            series.append(("p_fund", "Fundamentals only", "#999"))
     fig = go.Figure()
     for lo in bins[:-1:2]:  # shade every other bin so the bin edges show
         fig.add_vrect(x0=lo, x1=lo + 0.1, fillcolor="#f0f0f0", line_width=0, layer="below")
@@ -3394,6 +3437,218 @@ def _backtest_map_fig(df, chamber, year):
         fig.update_layout(coloraxis_colorbar={"title": "Share missed", "tickformat": ".0%"})
     fig.update_layout(margin={"l": 0, "r": 0, "t": 30, "b": 0},
                       legend={"orientation": "h", "y": 1.02, "x": 0, "title": None})
+    return fig
+
+
+_RESULTS_NOTES = {
+    "senate": (
+        "The forecast shown is the final one, published November 2, before any "
+        "votes were counted; nothing in it was changed afterward. Market prices are "
+        "Kalshi and Polymarket at the same time (a Democrat's chance is 1 minus the "
+        "Republican's price). Results: Wikipedia, with the closest upsets (Alaska, "
+        "Mississippi) checked against AP calls. A race counts as a Democratic win "
+        "when the Republican lost. Seats include the 34 Democratic-caucus seats not "
+        "up in 2026. Brier score: the average squared gap between the chance given "
+        "and what happened (0 is perfect; always saying 50% scores 0.25)."
+    ),
+    "house": (
+        "The forecast shown is the final one, published November 2, before any "
+        "votes were counted; nothing in it was changed afterward. Market prices are "
+        "Kalshi (76 races) and Polymarket (434) at the same time. Results: "
+        "Wikipedia; Louisiana's 5th and 6th were decided in December 12 runoffs. "
+        "Seats with only one major party on the ballot are included at their "
+        "forecast of 0% or 100%. Brier score: the average squared gap between the "
+        "chance given and what happened (0 is perfect; always saying 50% scores "
+        "0.25). The House model has no polls, and its incumbency effect was fit on "
+        "2006–2022; most of its misses were Republican incumbents who lost."
+    ),
+}
+_SEAT_TYPES = {-1: "Republican incumbent", 0: "Open seat", 1: "Democratic incumbent"}
+
+
+def _results_data(chamber):
+    df = results_2026[results_2026["chamber"] == chamber].copy()
+    df["race"] = _race_label(df, chamber)
+    df["dem_won"] = df["dem_won"] == 1
+    df["called"] = (df["p_dem"] > 0.5) == df["dem_won"]
+    df["seat_type"] = df["inc"].map(_SEAT_TYPES)
+    return df
+
+
+def _results_actual(df, chamber):
+    """Democratic seats won; independents who beat a Republican don't count."""
+    won = df["dem_won"] & df["party"].isin(["Democratic", "DFL"])
+    return int(won.sum()) + (SENATE_DEM_NOT_UP_2026 if chamber == "senate" else 0)
+
+
+def _results_fig(chamber, view):
+    df = _results_data(chamber)
+    if view == "seats":
+        fig = _results_seats_fig(df, chamber)
+    elif view == "markets":
+        fig = _results_markets_fig(df, chamber)
+    elif view == "misses":
+        fig = _results_misses_fig(df, chamber)
+    elif view == "seat_type":
+        fig = _results_seat_type_fig(df)
+    else:
+        fig = _backtest_calibration_fig(df, chamber, series=[
+            ("p_dem", "Our forecast", DEM_COLOR), ("polymarket", "Polymarket", "#999")])
+    return fig, _results_summary(df, chamber)
+
+
+def _score_line(df, col, label):
+    d = df.dropna(subset=[col])
+    right = ((d[col] > 0.5) == d["dem_won"]).sum()
+    return f"{label}: {right} of {len(d)} called (Brier {_brier(d[col], d['dem_won']):.3f})"
+
+
+def _results_summary(df, chamber):
+    need = ELECTION_MAJORITY[chamber]
+    actual = _results_actual(df, chamber)
+    seats = forecast_seats[chamber]
+    p, med, lo, hi = _seat_summary(seats, need)
+    tail = seats.loc[seats["seats"] >= actual, "prob"].sum()
+    won = "Democrats" if actual >= need else "Republicans"
+    lines = [
+        html.Div(f"{won} won the {chamber.title()}: {actual} Democratic seats", style=_bold),
+        html.Div(f"Forecast: {med} (80% range {lo}–{hi}); {p:.0%} chance of control"),
+        html.Div(f"Chance of {actual} or more: {tail:.0%}"),
+        html.Div(_score_line(df, "p_dem", "Our forecast, every race"),
+                 style={"marginTop": "8px"}),
+    ]
+    for src, name in (("polymarket", "Polymarket"), ("kalshi", "Kalshi")):
+        d = df.dropna(subset=[src])
+        lines += [
+            html.Div(f"On the {len(d)} races {name} priced:", style={"marginTop": "8px",
+                                                                     **_bold}),
+            html.Div(_score_line(d, "p_dem", "Ours")),
+            html.Div(_score_line(d, src, name)),
+        ]
+    return lines
+
+
+def _results_seats_fig(df, chamber):
+    fig = _election_seats_fig(chamber)
+    actual = _results_actual(df, chamber)
+    fig.add_vline(x=actual, line_color="#222", line_width=3,
+                  annotation_text=f"Actual: {actual}", annotation_position="top right")
+    fig.update_layout(xaxis={"title": "Democratic seats (final forecast, simulated)"})
+    return fig
+
+
+def _results_hover(df):
+    """customdata and hovertemplate shared by the race-level results charts."""
+    dem = df["dem"].fillna("(none)")
+    rep = df["rep"].fillna("(none)")
+    kalshi = df["kalshi"].map(lambda v: "—" if pd.isna(v) else f"{v:.0%}")
+    poly = df["polymarket"].map(lambda v: "—" if pd.isna(v) else f"{v:.0%}")
+    custom = np.column_stack([df["race"], dem, rep, df["winner"], df["party"],
+                              df["seat_type"], df["p_dem"], poly, kalshi])
+    template = (
+        "<b>%{customdata[0]}</b>: %{customdata[1]} (D) vs %{customdata[2]} (R)<br>"
+        "%{customdata[5]}<br>Won: %{customdata[3]} (%{customdata[4]})<br>"
+        "Chance the Democrat wins: ours %{customdata[6]:.0%}, Polymarket "
+        "%{customdata[7]}, Kalshi %{customdata[8]}<extra></extra>"
+    )
+    return custom, template
+
+
+def _results_markets_fig(df, chamber):
+    """Our chance against Polymarket's, one dot per race, colored by who won.
+    Dots of the winner's color on the wrong side of a 50% line were misses."""
+    d = df.dropna(subset=["polymarket"])
+    fig = go.Figure()
+    for won, name, color in ((True, "Democrat won", DEM_COLOR),
+                             (False, "Republican won", REP_COLOR)):
+        g = d[d["dem_won"] == won]
+        custom, template = _results_hover(g)
+        fig.add_trace(go.Scattergl(
+            x=g["p_dem"], y=g["polymarket"], mode="markers", name=f"{name} ({len(g)})",
+            marker={"color": color, "size": 6 if chamber == "house" else 10, "opacity": 0.75},
+            customdata=custom, hovertemplate=template,
+        ))
+    fig.add_shape(type="line", x0=0, y0=0, x1=1, y1=1, line={"color": "#555", "dash": "dot"})
+    fig.add_hline(y=0.5, line_color="#ccc")
+    fig.add_vline(x=0.5, line_color="#ccc")
+    for x, y, text in ((0.25, 0.97, "Markets favored D, we favored R"),
+                       (0.75, 0.03, "We favored D, markets favored R")):
+        fig.add_annotation(x=x, y=y, text=text, showarrow=False,
+                           font={"size": 11, "color": "#777"})
+    fig.update_layout(
+        margin={"l": 40, "r": 20, "t": 30, "b": 40},
+        xaxis={"title": "Our final forecast: chance the Democrat wins", "tickformat": ".0%",
+               "range": [-0.03, 1.03]},
+        yaxis={"title": "Polymarket, Nov 2", "tickformat": ".0%", "range": [-0.03, 1.03]},
+        legend={"orientation": "h", "y": 1.05, "x": 0},
+    )
+    return fig
+
+
+def _results_misses_fig(df, chamber):
+    """Every race that we or Polymarket called wrong: our chance and the
+    market's for the Democrat, joined by a line, colored by who won."""
+    d = df.dropna(subset=["polymarket"])
+    wrong = d[~d["called"] | ((d["polymarket"] > 0.5) != d["dem_won"])].sort_values("p_dem")
+    custom, template = _results_hover(wrong)
+    color = np.where(wrong["dem_won"], DEM_COLOR, REP_COLOR)
+    fig = go.Figure()
+    for _, r in wrong.iterrows():
+        fig.add_shape(type="line", x0=r["p_dem"], x1=r["polymarket"], y0=r["race"],
+                      y1=r["race"], line={"color": "#ccc", "width": 2}, layer="below")
+    fig.add_trace(go.Scatter(
+        x=wrong["polymarket"], y=wrong["race"], mode="markers", name="Polymarket",
+        marker={"symbol": "diamond-open", "size": 9, "color": color, "line": {"width": 2}},
+        customdata=custom, hovertemplate=template,
+    ))
+    fig.add_trace(go.Scatter(
+        x=wrong["p_dem"], y=wrong["race"], mode="markers", name="Our forecast",
+        marker={"symbol": "circle", "size": 9, "color": color},
+        customdata=custom, hovertemplate=template,
+    ))
+    fig.add_vline(x=0.5, line_dash="dash", line_color="#555")
+    ours, mkt = int((~wrong["called"]).sum()), int(((wrong["polymarket"] > 0.5)
+                                                    != wrong["dem_won"]).sum())
+    fig.update_layout(
+        title={"text": f"Races called wrong: ours {ours}, Polymarket's {mkt} "
+                       "(blue: Democrat won; red: Republican won)",
+               "font": {"size": 13}, "x": 0.01},
+        margin={"l": 40, "r": 20, "t": 60, "b": 40},
+        xaxis={"title": "Chance the Democrat wins", "tickformat": ".0%", "range": [0, 1]},
+        yaxis={"title": None, "tickfont": {"size": 10}, "categoryorder": "array",
+               "categoryarray": list(wrong["race"])},
+        legend={"orientation": "h", "y": 1.02, "x": 0.6},
+    )
+    return fig
+
+
+def _results_seat_type_fig(df):
+    """Democratic wins by seat type: actual, our expected count, the market's."""
+    d = df.dropna(subset=["polymarket"])
+    g = d.groupby("inc").agg(n=("race", "size"), actual=("dem_won", "sum"),
+                             ours=("p_dem", "sum"), market=("polymarket", "sum"))
+    brier = d.groupby("inc").apply(lambda x: pd.Series({
+        "b_ours": _brier(x["p_dem"], x["dem_won"]),
+        "b_mkt": _brier(x["polymarket"], x["dem_won"])}), include_groups=False)
+    g = g.join(brier)
+    labels = [f"{_SEAT_TYPES[i]} ({n})" for i, n in zip(g.index, g["n"])]
+    fig = go.Figure()
+    for col, name, color, bcol in (("actual", "Actual Democratic wins", "#222", None),
+                                   ("ours", "Our forecast (expected)", DEM_COLOR, "b_ours"),
+                                   ("market", "Polymarket (expected)", "#999", "b_mkt")):
+        extra = "" if bcol is None else "<br>Brier %{customdata:.3f}"
+        fig.add_trace(go.Bar(
+            x=labels, y=g[col], name=name, marker_color=color,
+            customdata=None if bcol is None else g[bcol],
+            text=g[col].round(0).astype(int), textposition="outside",
+            hovertemplate=f"%{{x}}<br>{name}: %{{y:.1f}}{extra}<extra></extra>",
+        ))
+    fig.update_layout(
+        barmode="group",
+        margin={"l": 40, "r": 20, "t": 30, "b": 40},
+        yaxis={"title": "Democratic wins"},
+        legend={"orientation": "h", "y": 1.05, "x": 0},
+    )
     return fig
 
 

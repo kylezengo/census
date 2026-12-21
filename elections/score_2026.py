@@ -192,6 +192,25 @@ def senate_detail(t):
     score(s[s.n_polls > 0], ["p_fund", "ours_11-02"], "senate, fundamentals vs blend, polled races")
 
 
+def export(t):
+    """Write c_results_2026.csv where the Dash app reads it: one row per called
+    race with the candidates, seat type and lean from the final (Nov 2)
+    forecast, the outcome, and each forecast and Nov 2 market price."""
+    f = sm.DATA / "forecast_2026-11-02"
+    sen = pd.read_csv(f / "c_forecast_senate_2026.csv").rename(columns={"dem_side": "dem"})
+    sen = sen[["state_po", "special", "dem", "rep", "inc", "lean", "n_polls"]].assign(
+        chamber="senate", district=-1)
+    hou = pd.read_csv(f / "c_forecast_house_2026.csv")
+    hou = hou[["state_po", "district", "dem", "rep", "inc", "lean"]]
+    hou = hou.assign(chamber="house", special=False)
+    out = t.merge(pd.concat([sen, hou]), on=["chamber", "state_po", "district"], how="left")
+    out = out.rename(columns={"ours_11-02": "p_dem", "ours_10-28": "p_dem_oct28",
+                              "kalshi_nov2": "kalshi", "polymarket_nov2": "polymarket"})
+    cols = ["chamber", "state_po", "district", "special", "dem", "rep", "inc", "lean", "n_polls",
+            "winner", "party", "dem_won", "p_dem", "p_dem_oct28", "kalshi", "polymarket"]
+    out[cols].to_csv(sm.ROOT / "c_results_2026.csv", index=False)
+
+
 def main():
     r = results()
     print(r.groupby("chamber").called.agg(["size", "sum"]).to_string())
@@ -200,6 +219,7 @@ def main():
     print(r[r.called].groupby(["chamber", "party"]).size().to_string())
     t = table(r)
     t.to_csv(sm.DATA / "scored_2026.csv", index=False)
+    export(t)
     ours = [f"ours_{d[5:]}" for d in FORECASTS]
     for ch in ("senate", "house"):
         c = t[t.chamber == ch]
