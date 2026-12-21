@@ -61,13 +61,15 @@ def flat(t):
 
 def winner(cands):
     """(name, party) of the first marked candidate. A "Runoff:" list means the
-    race goes to December (Louisiana), so no winner yet. Unmarked one-party races
+    race went to December (Louisiana): only a candidate marked after "Runoff:"
+    counts, and until then there is no winner. Unmarked one-party races
     (California's top-two) are settled for scoring: either candidate gives that
     party the seat."""
     cands = str(cands)
-    marked = WINNER.findall(cands)
     if "Runoff:" in cands:
-        return None, None
+        marked = WINNER.findall(cands.split("Runoff:", 1)[1])
+        return marked[0] if marked else (None, None)
+    marked = WINNER.findall(cands)
     if marked:
         return marked[0]
     parties = set(re.findall(r"\(([^)]*)\)", cands))
