@@ -11,6 +11,8 @@ Same shape as senate_model.py, per district:
   district lean data only starts in 2006, too few years to fit it.
 - Fit by weighted least squares, each earlier election counting half as much
   as the next (HALF_LIFE), because the incumbency effect has shrunk.
+- Seat simulations share a draw per state as well as the national one, since a
+  state's districts tend to miss together (state_sd, from earlier years only).
 
 Races with no Democrat or no Republican, two candidates of the same party in
 the top two, or a third candidate above 15% are left out of fitting and scoring;
@@ -107,7 +109,31 @@ def fit(train, year, intercept=True):
     year_sd = resid.groupby(train.year).mean().std(ddof=1)
     c, b_lean, b_inc = beta if intercept else (0.0, *beta)
     return {"c": c, "b_lean": b_lean, "b_inc": b_inc, "sd": race_sd,
-            "nat_sd": float(np.sqrt(year_sd**2 + gb_var(year)))}
+            "nat_sd": float(np.sqrt(year_sd**2 + gb_var(year))),
+            "state_sd": state_sd(resid - year_mean, train)}
+
+
+def state_sd(r, train):
+    """Shared state error sd from the training years' residuals (national miss
+    removed): the variance of state-by-year mean residuals, minus what district
+    noise alone would give a mean of that many districts."""
+    cell = r.groupby([train.year, train.state_po])
+    means, n = cell.mean(), cell.size()
+    within = float(((r - cell.transform("mean")) ** 2).sum() / (len(r) - len(means)))
+    return float(np.sqrt(max(means.var(ddof=1) - (within / n).mean(), 0.0)))
+
+
+def simulate_wins(df, mu, m, n_sims, state_error=True):
+    """(n_sims, races) Democratic wins: a national draw, a draw per state shared
+    by its districts, and each district's own draw. The state part is carved out
+    of the district sd, so each race's chance is unchanged."""
+    sd = m["sd"]
+    st = min(m["state_sd"], 0.9 * sd) if state_error else 0.0
+    own = np.sqrt(sd**2 - st**2)
+    codes, states = pd.factorize(df.state_po)
+    nat = rng.normal(0, m["nat_sd"], n_sims)[:, None]
+    shared = rng.normal(0, st, (n_sims, len(states)))[:, codes]
+    return (np.asarray(mu) + nat + shared + rng.normal(0, own, (n_sims, len(df)))) > 0.5
 
 
 def mean_pred(df, m, house):
@@ -137,8 +163,7 @@ def main():
             mu = mean_pred(test, m, gb_house(year, shift))
             preds.append(mu)
             probs.append(norm.cdf((mu - 0.5) / np.sqrt(m["sd"] ** 2 + m["nat_sd"] ** 2)))
-            nat = rng.normal(0, m["nat_sd"], N_SIMS)[:, None]
-            seat_draws.append(((mu.to_numpy() + nat + rng.normal(0, m["sd"], (N_SIMS, len(test)))) > 0.5).sum(1))
+            seat_draws.append(simulate_wins(test, mu, m, N_SIMS).sum(1))
         test["pred"], test["p_dem"] = np.mean(preds, axis=0), np.mean(probs, axis=0)
         out.append(test)
         fixed = races[(races.year == year) & ~races.index.isin(test.index)]
@@ -176,8 +201,7 @@ def main():
     for intercept, shift in SPECS:
         m = fit(usable[usable.year >= 2006], 2026, intercept)
         mu = mean_pred(g, m, gb_house(2026, shift)).to_numpy()
-        nat = rng.normal(0, m["nat_sd"], N_SIMS)[:, None]
-        w = (mu + nat + rng.normal(0, m["sd"], (N_SIMS, len(g)))) > 0.5
+        w = simulate_wins(g, mu, m, N_SIMS)
         seats = w.sum(1) + fixed_dem
         wins.append(w)
         preds.append(mu)
