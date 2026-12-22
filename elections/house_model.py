@@ -9,6 +9,8 @@ Same shape as senate_model.py, per district:
 - house: national House two-party Democratic share minus 0.5. Its coefficient
   is fixed at 1, since the national vote is the sum of the districts; the
   district lean data only starts in 2006, too few years to fit it.
+- Fit by weighted least squares, each earlier election counting half as much
+  as the next (HALF_LIFE), because the incumbency effect has shrunk.
 
 Races with no Democrat or no Republican, two candidates of the same party in
 the top two, or a third candidate above 15% are left out of fitting and scoring;
@@ -29,12 +31,17 @@ from scipy.stats import norm
 
 sys.path.insert(0, str(Path(__file__).parent))
 from senate_model import (  # noqa: E402
-    BACKTEST, GENERIC_BALLOT, export_backtest, export_for_app, gb_bias, gb_var, house_vote,
+    BACKTEST, FORECAST_YEAR, FROZEN_FORECASTS, GENERIC_BALLOT, export_backtest, export_for_app,
+    gb_bias, gb_var, house_vote,
     name_tokens, same_person,
 )
 
 DATA = Path(__file__).parent / "data"
 SPECS = [(c, b) for c in (True, False) for b in (False, True)]
+# Incumbency fell from ~0.09 (2006-08) to ~0.02 (2018-24), so an equal-weight
+# fit overstated it. Half-life in elections, chosen on the 2010-2024 backtest
+# (Brier 0.0386 equal-weight; half-lives 1/2/3 gave 0.0374/0.0376/0.0378).
+HALF_LIFE = 1
 MAJORITY = 218
 N_SIMS = 20000
 rng = np.random.default_rng(0)
@@ -78,17 +85,25 @@ def house_races():
     return pd.DataFrame(rows)
 
 
+def recency_weights(years, year):
+    """Each earlier election counts half as much as the one after it."""
+    ago = (year - np.asarray(years)) / 2  # elections back; 1 = the previous one
+    return 0.5 ** ((ago - 1) / HALF_LIFE)
+
+
 def fit(train, year, intercept=True):
-    """OLS of dem2 - 0.5 - house on lean and inc (plus c), to forecast year."""
+    """Weighted least squares of dem2 - 0.5 - house on lean and inc (plus c), to
+    forecast year, with recent elections weighted more (recency_weights)."""
     cols = [train.lean, train.inc]
     if intercept:
         cols.insert(0, np.ones(len(train)))
     X = np.column_stack(cols)
-    y = train.dem2 - 0.5 - train.house
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    y = (train.dem2 - 0.5 - train.house).to_numpy()
+    w = recency_weights(train.year, year)
+    beta, *_ = np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)
     resid = pd.Series(y - X @ beta, index=train.index)
     year_mean = resid.groupby(train.year).transform("mean")
-    race_sd = np.sqrt(((resid - year_mean) ** 2).sum() / (len(y) - X.shape[1]))
+    race_sd = np.sqrt((w * (resid - year_mean) ** 2).sum() / w.sum())
     year_sd = resid.groupby(train.year).mean().std(ddof=1)
     c, b_lean, b_inc = beta if intercept else (0.0, *beta)
     return {"c": c, "b_lean": b_lean, "b_inc": b_inc, "sd": race_sd,
@@ -147,6 +162,9 @@ def main():
     print(bt.groupby(bins, observed=True).agg(n=("p_dem", "size"), mean_p=("p_dem", "mean"),
                                               dem_won=("dem2", lambda x: (x > 0.5).mean())).round(2))
 
+    if FORECAST_YEAR in FROZEN_FORECASTS:
+        print(f"\n{FORECAST_YEAR} forecast is frozen; backtest only")
+        return
     # 2026
     f = pd.read_csv(DATA / "house_2026_races.csv").merge(
         lean[lean.year == 2026][["state_po", "district", "lean"]], how="left")

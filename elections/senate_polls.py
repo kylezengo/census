@@ -317,6 +317,9 @@ def main():
     print(bt.groupby(bins, observed=True).agg(n=("p_blend", "size"), mean_p=("p_blend", "mean"),
                                               dem_won=("dem2", lambda x: (x > 0.5).mean())).round(2))
 
+    if sm.FORECAST_YEAR in sm.FROZEN_FORECASTS:
+        print(f"\n{sm.FORECAST_YEAR} forecast is frozen; backtest only")
+        return
     # 2026: fundamentals with the current generic ballot, blended with current polls
     # Fit on 1998-2022, as published on FORECAST_DATE: 2024 joined the history
     # later, for the backtest, and shouldn't move the forecast being scored.

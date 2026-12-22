@@ -40,6 +40,11 @@ from scipy.stats import norm
 DATA = Path(__file__).parent / "data"
 ROOT = Path(__file__).parent.parent  # the app reads c_forecast_*.csv from here
 FORECAST_DATE = "2026-11-02"  # when the polls and generic ballot were last read
+FORECAST_YEAR = 2026
+# Forecasts already published and scored against results. Rerunning a model
+# must never overwrite them: the app shows them as they stood before the vote,
+# and data/forecast_<date>/ keeps the copies that were scored.
+FROZEN_FORECASTS = {2026}
 N_SIMS = 20000
 rng = np.random.default_rng(0)
 
@@ -231,14 +236,18 @@ def house_vote():
 
 
 def export_for_app(chamber, races, seats):
-    """Write the forecast where the Dash app reads it: c_forecast_<chamber>_2026.csv
-    (one row per race) and c_forecast_<chamber>_seats_2026.csv (probability of
-    each Democratic seat total, plus the inputs it was made with)."""
-    races.to_csv(ROOT / f"c_forecast_{chamber}_2026.csv", index=False)
+    """Write the forecast where the Dash app reads it: c_forecast_<chamber>_<year>.csv
+    (one row per race) and c_forecast_<chamber>_seats_<year>.csv (probability of
+    each Democratic seat total, plus the inputs it was made with). Refuses a
+    frozen year."""
+    year = FORECAST_YEAR
+    if year in FROZEN_FORECASTS:
+        raise RuntimeError(f"the {year} forecast is frozen (FROZEN_FORECASTS); not overwriting it")
+    races.to_csv(ROOT / f"c_forecast_{chamber}_{year}.csv", index=False)
     dist = pd.Series(seats).value_counts(normalize=True).sort_index()
     pd.DataFrame({"seats": dist.index, "prob": dist.values, "as_of": FORECAST_DATE,
-                  "generic_ballot_dem2": GENERIC_BALLOT[2026]}).to_csv(
-        ROOT / f"c_forecast_{chamber}_seats_2026.csv", index=False)
+                  "generic_ballot_dem2": GENERIC_BALLOT[year]}).to_csv(
+        ROOT / f"c_forecast_{chamber}_seats_{year}.csv", index=False)
 
 
 def export_backtest(chamber, races, seats):
@@ -331,6 +340,9 @@ def main():
     print(bt.groupby(bins, observed=True).agg(n=("p_dem", "size"), mean_p=("p_dem", "mean"),
                                               dem_won=("dem2", lambda x: (x > 0.5).mean())).round(2))
 
+    if FORECAST_YEAR in FROZEN_FORECASTS:
+        print(f"\n{FORECAST_YEAR} forecast is frozen; backtest only")
+        return
     # 2026: equal-weight pool of every spec's simulations
     f = pd.DataFrame(RACES_2026, columns=["state_po", "special", "inc", "holder", "dem_side", "rep", "ind"])
     f["lean"] = [lean_before(lean, 2026, s) for s in f.state_po]
