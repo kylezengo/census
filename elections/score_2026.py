@@ -2,9 +2,10 @@
 
 Results come from Wikipedia's Senate and House election pages, whose per-race
 tables give a status ("Democratic gain") and mark the winner in the candidate
-list. A race counts as called only when a winner is marked; re-run as the
-remaining races are called (each run saves its pages under raw/results2026/
-<date>/ and the race table at data/results_2026.csv).
+list, with each candidate's vote share (dem2: Democratic share of the top
+Democrat + top Republican vote). A race counts as called only when a winner
+is marked; re-run as the remaining races are called (each run saves its pages
+under raw/results2026/<date>/ and the race table at data/results_2026.csv).
 
 Scored the way the forecast was framed: a race is a "Democratic" win when the
 Republican lost, so independents in NE, MT, ID and SD count on that side.
@@ -37,6 +38,8 @@ PAGES = {"senate": "2026 United States Senate elections",
 FORECASTS = ("2026-10-28", "2026-11-02")
 SNAPSHOTS = {"oct29": "2026-10-29", "nov2": "2026-11-03"}  # file dates (UTC)
 WINNER = re.compile(r"▌\s+([^▌]+?)\s*\(([^)]*)\)")  # a space follows the mark only on the winner
+VOTE = re.compile(r"▌\s*([^▌]+?)\s*\(([^)]*)\)\s*([\d.]+)%")  # name (party) share%
+DEM_PARTIES = {"Democratic", "DFL"}
 
 
 def page(chamber):
@@ -76,6 +79,25 @@ def winner(cands):
     return ("(same party)", parties.pop()) if len(parties) == 1 else (None, None)
 
 
+def shares(cands):
+    """(dem2, third): the top Democrat's share of the top Democrat + top
+    Republican vote, and the largest share (in %) of anyone else, a second
+    candidate of either party included, for the model's 15% rule. A race that
+    went to a runoff (Louisiana) is read from the runoff. dem2 is NaN without
+    both a Democrat and a Republican."""
+    cands = str(cands)
+    if "Runoff:" in cands:
+        cands = cands.split("Runoff:", 1)[1]
+    votes = [(party, float(v)) for _, party, v in VOTE.findall(cands)]
+    dem = sorted((v for p, v in votes if p in DEM_PARTIES), reverse=True)
+    rep = sorted((v for p, v in votes if p == "Republican"), reverse=True)
+    rest = [v for p, v in votes if p not in DEM_PARTIES and p != "Republican"] + dem[1:] + rep[1:]
+    third = max(rest, default=0.0)
+    if not dem or not rep:
+        return np.nan, third
+    return dem[0] / (dem[0] + rep[0]), third
+
+
 def race_tables(chamber):
     """Every table with a status and candidates column, as (place, status, candidates)."""
     rows = []
@@ -105,7 +127,9 @@ def results():
     r["winner"], r["party"] = w.str[0], w.str[1]
     r["called"] = r.winner.notna()
     r["dem_won"] = np.where(r.called, (r.party != "Republican").astype(float), np.nan)
-    r = r[["chamber", "state_po", "district", "status", "winner", "party", "called", "dem_won"]]
+    r["dem2"], r["third"] = zip(*r.candidates.map(shares))
+    r = r[["chamber", "state_po", "district", "status", "winner", "party", "called", "dem_won",
+           "dem2", "third"]]
     r.to_csv(sm.DATA / "results_2026.csv", index=False)
     return r
 
@@ -122,7 +146,7 @@ def logloss(p, y):
 def table(r):
     """One row per called race: outcome, each forecast, each market snapshot."""
     keys = ["chamber", "state_po", "district"]
-    t = r[r.called][keys + ["winner", "party", "dem_won"]].copy()
+    t = r[r.called][keys + ["winner", "party", "dem_won", "dem2", "third"]].copy()
     for d in FORECASTS:
         folder = sm.DATA / f"forecast_{d}"
         sen = pd.read_csv(folder / "c_forecast_senate_2026.csv")[["state_po", "p_dem"]].assign(
@@ -207,7 +231,8 @@ def export(t):
     out = out.rename(columns={"ours_11-02": "p_dem", "ours_10-28": "p_dem_oct28",
                               "kalshi_nov2": "kalshi", "polymarket_nov2": "polymarket"})
     cols = ["chamber", "state_po", "district", "special", "dem", "rep", "inc", "lean", "n_polls",
-            "winner", "party", "dem_won", "p_dem", "p_dem_oct28", "kalshi", "polymarket"]
+            "winner", "party", "dem_won", "dem2", "third", "p_dem", "p_dem_oct28", "kalshi",
+            "polymarket"]
     out[cols].to_csv(sm.ROOT / "c_results_2026.csv", index=False)
 
 
