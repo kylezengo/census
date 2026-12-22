@@ -1,4 +1,4 @@
-# Census Data Explorer
+# US Data Explorer
 
 Interactive Dash app for exploring ACS demographic data — choropleth maps,
 scatter plots, correlation matrices, age profiles, and time-series trends (including

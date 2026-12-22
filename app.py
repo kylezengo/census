@@ -611,7 +611,7 @@ def _normalize_checkbox(component_id):
 
 
 # App layout ###################################################################################
-app = Dash(__name__, title="Census Data Explorer")
+app = Dash(__name__, title="US Data Explorer")
 server = app.server  # for gunicorn
 # Dash links assets/favicon.ico on its own; add the SVG after it so browsers
 # that support SVG icons get the one that follows light/dark mode.
@@ -631,7 +631,7 @@ _bold_mt = {"fontWeight": "bold", "marginTop": "12px"}
 
 app.layout = html.Div(
     [
-        html.H1("Census Data Explorer", style={"fontFamily": "Arial"}),
+        html.H1("US Data Explorer", style={"fontFamily": "Arial"}),
         dcc.Store(id="trends-active-preset", data=None),
         dcc.Store(id="scatter-active-preset", data=None),
         dcc.Store(id="anim-active-preset", data=None),
